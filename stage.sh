@@ -32,6 +32,12 @@ install -Dm755 "$EXTRA/files/t1-fw"  "$DEST/usr/lib/t1bridge/t1-fw"
 install -Dm755 "$EXTRA/files/t1bridge-gnome-provider" "$DEST/usr/lib/t1bridge/t1bridge-gnome-provider"
 install -Dm644 "$EXTRA/files/t1-touchbar-gnome-provider.conf" \
 	"$DEST/usr/lib/systemd/user/t1-touchbar.service.d/50-gnome-provider.conf"
+# GNOME Shell extension through which the provider shows the volume/brightness
+# OSD (each user enables it: gnome-extensions enable t1bridge-osd@t1bridge-ubuntu).
+for f in metadata.json extension.js; do
+	install -Dm644 "$EXTRA/files/gnome-shell-extension/t1bridge-osd@t1bridge-ubuntu/$f" \
+		"$DEST/usr/share/gnome-shell/extensions/t1bridge-osd@t1bridge-ubuntu/$f"
+done
 
 # systemd, udev, sysusers, tmpfiles (unchanged upstream files)
 S="$SRC/systemd"

@@ -5,14 +5,18 @@
 # T1BRIDGE_DESKTOP_PROVIDER; T1Bridge's root service never calls it.
 #
 # Gives the built-in renderer volume, mute and media buttons, a notification
-# for renderer fallbacks, and a dark Touch Bar while the laptop panel and all
-# external displays are off. Every call has a 500 ms deadline, so the inner
+# for renderer fallbacks, a dark Touch Bar while the laptop panel and all
+# external displays are off, and GNOME's on-screen display (OSD) for volume,
+# mute, display brightness and keyboard backlight. The OSD needs the
+# t1bridge-osd@t1bridge-ubuntu shell extension (org.gnome.Shell.ShowOSD
+# only accepts gnome-settings-daemon); without it the OSD calls fail
+# silently. Every call has a 500 ms deadline, so the inner
 # timeouts of one call add up to at most ~0.4 s; `status` runs once a second
 # and uses only wpctl, one D-Bus call and sysfs reads.
 set -uo pipefail
 export LC_ALL=C
 
-CAP_AUDIO=1 CAP_MEDIA=2 CAP_NOTIFY=4 CAP_DISPLAY=16
+CAP_AUDIO=1 CAP_MEDIA=2 CAP_NOTIFY=4 CAP_LEVEL=8 CAP_DISPLAY=16
 SINK=@DEFAULT_AUDIO_SINK@
 SYSFS=${T1BRIDGE_GNOME_SYSFS:-/sys}	# overridable for tests
 
@@ -25,6 +29,61 @@ volume_state() {
 		v = int($2 * 100 + 0.5); if (v > 100) v = 100
 		print v, ($3 == "[MUTED]") ? 1 : 0; found = 1
 	} END { exit !found }' <<<"$out"
+}
+
+# osd ICON LEVEL: show the GNOME OSD through the t1bridge-osd extension.
+# LEVEL is a fraction 0..1. Runs detached from our stdout/stderr so that it
+# never holds the provider's output pipe open past the call.
+osd() {
+	timeout 0.3 gdbus call --session --dest org.gnome.Shell --object-path /org/t1bridge/Osd \
+		--method org.t1bridge.Osd.Show "$1" "$2" </dev/null >/dev/null 2>&1 &
+}
+
+# osd_volume: OSD for the current default-sink volume and mute state.
+osd_volume() {
+	local state vol muted icon
+	state=$(volume_state) || return 0
+	read -r vol muted <<<"$state"
+	if [ "$muted" = 1 ] || [ "$vol" -eq 0 ]; then icon=audio-volume-muted-symbolic
+	elif [ "$vol" -lt 34 ]; then icon=audio-volume-low-symbolic
+	elif [ "$vol" -lt 67 ]; then icon=audio-volume-medium-symbolic
+	else icon=audio-volume-high-symbolic
+	fi
+	[ "$muted" = 1 ] && vol=0
+	osd "$icon" "$(awk -v v="$vol" 'BEGIN { printf "%.2f", v / 100 }')"
+}
+
+# osd_level ICON DIR VALUE-FILE: OSD for a sysfs brightness VALUE-FILE /
+# max_brightness under DIR.
+osd_level() {
+	local cur max
+	read -r cur < "$2/$3" 2>/dev/null || return 0
+	read -r max < "$2/max_brightness" 2>/dev/null || return 0
+	case "$cur$max" in ''|*[!0-9]*) return 0 ;; esac
+	[ "$max" -gt 0 ] || return 0
+	osd "$1" "$(awk -v c="$cur" -v m="$max" 'BEGIN { v = c / m; if (v > 1) v = 1; printf "%.3f", v }')"
+}
+
+# backlight_dir: the display backlight, preferring firmware > platform > raw
+# like gnome-settings-daemon.
+backlight_dir() {
+	local t d type
+	for t in firmware platform raw; do
+		for d in "$SYSFS"/class/backlight/*; do
+			read -r type < "$d/type" 2>/dev/null || continue
+			[ "$type" = "$t" ] && { echo "$d"; return 0; }
+		done
+	done
+	return 1
+}
+
+# kbd_backlight_dir: the first LED whose name ends in kbd_backlight.
+kbd_backlight_dir() {
+	local d
+	for d in "$SYSFS"/class/leds/*kbd_backlight; do
+		[ -r "$d/brightness" ] && { echo "$d"; return 0; }
+	done
+	return 1
 }
 
 # mpris_players: bus names of the running MPRIS players, one per line.
@@ -85,6 +144,7 @@ display_state() {
 status() {
 	local caps=0 vol="-" muted="-" disp state
 	command -v notify-send >/dev/null && caps=$CAP_NOTIFY
+	caps=$((caps | CAP_LEVEL))
 	if state=$(volume_state); then
 		caps=$((caps | CAP_AUDIO))
 		read -r vol muted <<<"$state"
@@ -118,17 +178,26 @@ set-volume)
 	[ $# -eq 3 ] || exit 2
 	case "$3" in ''|*[!0-9]*) exit 2 ;; esac
 	[ "$3" -le 100 ] || exit 2
-	timeout 0.4 wpctl set-volume "$SINK" "$3%"
+	timeout 0.25 wpctl set-volume "$SINK" "$3%" || exit 1
+	osd_volume
 	;;
 toggle-mute)
 	[ $# -eq 2 ] || exit 2
-	timeout 0.4 wpctl set-mute "$SINK" toggle
+	timeout 0.25 wpctl set-mute "$SINK" toggle || exit 1
+	osd_volume
 	;;
 media-previous) media Previous ;;
 media-play-pause) media PlayPause ;;
 media-next) media Next ;;
-show-display-brightness|show-keyboard-backlight)
-	exit 0	# level feedback is not advertised; nothing to show
+show-display-brightness)
+	[ $# -eq 2 ] || exit 2
+	d=$(backlight_dir) && osd_level display-brightness-symbolic "$d" brightness
+	exit 0
+	;;
+show-keyboard-backlight)
+	[ $# -eq 2 ] || exit 2
+	d=$(kbd_backlight_dir) && osd_level keyboard-brightness-symbolic "$d" brightness
+	exit 0
 	;;
 notify-renderer-fallback)
 	case "${3:-}" in

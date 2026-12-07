@@ -1,0 +1,7 @@
+{
+  "uuid": "t1bridge-osd@t1bridge-ubuntu",
+  "name": "T1Bridge Touch Bar OSD",
+  "description": "Shows GNOME's on-screen display when the Touch Bar changes volume, mute, display brightness or keyboard backlight. Called by the T1Bridge GNOME desktop provider over D-Bus.",
+  "shell-version": ["46", "47", "48", "49", "50"],
+  "url": "https://github.com/nonderbe/t1bridge-ubuntu"
+}

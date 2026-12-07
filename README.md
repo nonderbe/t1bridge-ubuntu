@@ -16,6 +16,11 @@ Tested on a **MacBookPro14,2** (13", 2017) with **Ubuntu 26.04**, kernel
 - Touch Bar, ambient light, machine-data import, enrollment and verification work.
 - The Touch Bar also works on the GDM login screen, and its volume, mute and
   media buttons work in GNOME (a small PipeWire/MPRIS desktop provider).
+- Volume, mute, display brightness and keyboard backlight from the Touch Bar
+  show GNOME's on-screen display through the bundled shell extension
+  `t1bridge-osd@t1bridge-ubuntu`. Each user enables it once
+  (`gnome-extensions enable t1bridge-osd@t1bridge-ubuntu`, then log in again),
+  or runs `./touchbar-osd.sh install` on a system with an older package.
 - fingerprint authentication works for `sudo` and Polkit (password always remains the fallback).
 - The GDM login screen and the GNOME lock screen are kept off the reader on
   purpose. A reader re-armed every ~30 s by a lock screen reportedly wedged the
